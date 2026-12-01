@@ -72,6 +72,22 @@ module YAMLSchema
       end
     end
 
+    # If +key+ is a mapping key that Psych loads as a Symbol (a plain, untagged
+    # scalar like <tt>:name</tt> or <tt>:"two words"</tt>), return that Symbol.
+    # Otherwise return nil.
+    def symbol_key key
+      return unless key.scalar? && !key.quoted && key.tag.nil?
+
+      value = key.value
+      return unless extract_type(value) == :symbol
+
+      if (m = value.match(/\A:(["'])(.*)\1\z/m))
+        m[2].to_sym
+      else
+        value[1..].to_sym
+      end
+    end
+
     def make_error klass, msg, path
       ex = klass.new msg + " path: /#{path.join("/")}"
       ex.set_backtrace caller

@@ -167,7 +167,7 @@ module YAMLSchema
       @methods   = []
       @constants = []
       @names     = {}.compare_by_identity
-      @key_names = {}.compare_by_identity # schemas forced to "string" (property names)
+      @key_names = Hash.new { |h, type| h[type] = {}.compare_by_identity } # property name schemas, by forced type
       @counter   = 0
     end
 
@@ -193,6 +193,11 @@ module YAMLSchema
       str.dump
     end
 
+    # A Ruby literal for a property name, which is a String or a Symbol.
+    def name_lit name
+      Symbol === name ? name.inspect : lit(name)
+    end
+
     def next_name prefix
       @counter += 1
       "#{prefix}#{@counter}"
@@ -207,7 +212,7 @@ module YAMLSchema
     # +schema+ (alias resolution, tag lookup, and type checks).  Schemas are
     # memoized by identity so shared sub-schemas share a method.
     def schema_method schema, path, forced_type = nil
-      memo = forced_type ? @key_names : @names
+      memo = forced_type ? @key_names[forced_type] : @names
       return memo[schema] if memo.key?(schema)
 
       name = memo[schema] = next_name("_v")
@@ -314,11 +319,21 @@ module YAMLSchema
 
       if schema["properties"]
         properties = schema["properties"]
-        key_meth = schema_method(schema["propertyNames"] || EMPTY_SCHEMA, "#{path}/propertyNames", "string")
+        key_schema = schema["propertyNames"] || EMPTY_SCHEMA
+        key_meth = schema_method(key_schema, "#{path}/propertyNames", "string")
+        sym_key_meth = schema_method(key_schema, "#{path}/propertyNames", "symbol")
 
         unknown = if schema["additionalProperties"]
           meth = schema_method(schema["additionalProperties"], "#{path}/additionalProperties")
-          child_call(meth, "val", "key.value")
+          src_unknown = +""
+          unless Validator.symbol_keys?(schema["propertyNames"])
+            src_unknown << <<~RUBY
+              if sym
+                return make_error(UnexpectedValue, "expected string, got symbol", path)
+              end
+            RUBY
+          end
+          src_unknown << child_call(meth, "val", "key.value")
         else
           <<~RUBY
             path.push(key.value)
@@ -337,7 +352,8 @@ module YAMLSchema
             val = children[i + 1]
             i += 2
 
-            err = #{key_meth}(key, aliases, path, allow_aliases)
+            sym = symbol_key(key)
+            err = sym ? #{sym_key_meth}(key, aliases, path, allow_aliases) : #{key_meth}(key, aliases, path, allow_aliases)
             return err if err
 
         RUBY
@@ -345,15 +361,15 @@ module YAMLSchema
         if properties.empty?
           src << indent(unknown, 2)
         else
-          src << "  case key.value\n"
+          src << "  case sym || key.value\n"
           properties.each_with_index do |(name, sub), idx|
             meth = schema_method(sub, "#{path}/properties/#{name}")
-            src << "  when #{lit name}\n"
+            src << "  when #{name_lit name}\n"
             src << "    if #{seen[idx]}\n"
             src << indent(unknown, 6)
             src << "    else\n"
             src << "      #{seen[idx]} = true\n"
-            src << indent(child_call(meth, "val", lit(name)), 6)
+            src << indent(child_call(meth, "val", Symbol === name ? "key.value" : lit(name)), 6)
             src << "    end\n"
           end
           src << "  else\n"
@@ -367,7 +383,7 @@ module YAMLSchema
         unless checks.empty?
           src << "\nmissing = nil\n"
           checks.each do |name, idx|
-            src << "(missing ||= []) << #{lit name.dump} unless #{seen[idx]}\n"
+            src << "(missing ||= []) << #{lit Validator.name_dump(name)} unless #{seen[idx]}\n"
           end
           src << <<~RUBY
             if missing
@@ -377,6 +393,12 @@ module YAMLSchema
         end
       else
         key_meth = schema_method(EMPTY_SCHEMA, "#{path}/propertyNames", "string")
+        key_call = if Validator.symbol_keys?(schema["propertyNames"])
+          sym_key_meth = schema_method(EMPTY_SCHEMA, "#{path}/propertyNames", "symbol")
+          "(symbol_key(key) ? #{sym_key_meth}(key, aliases, path, allow_aliases) : #{key_meth}(key, aliases, path, allow_aliases))"
+        else
+          "#{key_meth}(key, aliases, path, allow_aliases)"
+        end
         meth = schema_method(schema["items"], "#{path}/items")
         src << <<~RUBY
           while i < len
@@ -384,7 +406,7 @@ module YAMLSchema
             val = children[i + 1]
             i += 2
 
-            err = #{key_meth}(key, aliases, path, allow_aliases)
+            err = #{key_call}
             return err if err
 
           #{indent(child_call(meth, "val", "key.value"), 2)}end

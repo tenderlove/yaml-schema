@@ -60,6 +60,38 @@ schema = {
 }
 ```
 
+### Symbol Keys
+
+Psych writes Symbol hash keys as plain scalars like `:name`. To describe one,
+use a Symbol as the property name. A Symbol property only matches a Symbol key,
+and a String property only matches a String key:
+
+```ruby
+schema = {
+  "type" => "object",
+  "properties" => {
+    name: { "type" => "string" },     # matches `:name: bob`
+    "label" => { "type" => "string" } # matches `label: x`
+  },
+  "required" => [:name]
+}
+```
+
+Keys that aren't listed in `properties` (with `additionalProperties`), and the
+keys of an `items` object, must be Strings unless `propertyNames` allows
+Symbols:
+
+```ruby
+schema = {
+  "type" => "object",
+  "items" => { "type" => "integer" },
+  "propertyNames" => { "type" => ["string", "symbol"] }
+}
+```
+
+A `propertyNames` `pattern` is matched against the key as written, so a Symbol
+key `:name` is matched as `":name"`.
+
 ### Nested Objects and Arrays
 
 ```ruby

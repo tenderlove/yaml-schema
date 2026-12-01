@@ -100,6 +100,20 @@ module YAMLSchema
     INSTANCE = new.freeze
 
     VALID_TYPES = %w[object array string integer float boolean null date time symbol].freeze
+    KEY_TYPES = %w[string symbol].freeze
+
+    ##
+    # Whether a +propertyNames+ schema lets keys that aren't listed in
+    # +properties+ be Symbols.
+    def self.symbol_keys? key_schema
+      !!key_schema && Array(key_schema["type"]).include?("symbol")
+    end
+
+    ##
+    # How a property name is written in error messages.
+    def self.name_dump name
+      Symbol === name ? name.inspect : name.dump
+    end
 
     ##
     # Given a particular schema, validate that the node conforms to the
@@ -171,7 +185,7 @@ module YAMLSchema
       if schema["properties"]
         raise InvalidSchema, "\"properties\" must be a Hash#{_sp path}" unless Hash === schema["properties"]
         schema["properties"].each do |key, sub|
-          raise InvalidSchema, "property name must be a String#{_sp path}" unless String === key
+          raise InvalidSchema, "property name must be a String or Symbol#{_sp path}" unless String === key || Symbol === key
           validate_schema!(sub, "#{path}/#{key}")
         end
       elsif schema["items"]
@@ -192,13 +206,18 @@ module YAMLSchema
 
       if schema["propertyNames"]
         raise InvalidSchema, "\"propertyNames\" must be a Hash#{_sp path}" unless Hash === schema["propertyNames"]
-        validate_schema!(schema["propertyNames"], "#{path}/propertyNames") if schema["propertyNames"]["type"]
+        if (key_types = schema["propertyNames"]["type"])
+          validate_schema!(schema["propertyNames"], "#{path}/propertyNames")
+          unless (Array(key_types) - KEY_TYPES).empty?
+            raise InvalidSchema, "propertyNames type must be \"string\" or \"symbol\"#{_sp path}"
+          end
+        end
       end
 
       if schema["required"]
         raise InvalidSchema, "\"required\" must be an Array#{_sp path}" unless Array === schema["required"]
         schema["required"].each do |r|
-          raise InvalidSchema, "\"required\" entries must be Strings#{_sp path}" unless String === r
+          raise InvalidSchema, "\"required\" entries must be Strings or Symbols#{_sp path}" unless String === r || Symbol === r
         end
       end
     end
@@ -288,15 +307,18 @@ module YAMLSchema
           properties = schema["properties"].dup
           key_restriction = schema["propertyNames"] || {}
           node.children.each_slice(2) do |key, val|
-            valid = _validate("string", key_restriction, key, valid, aliases, path, allow_aliases)
+            sym = symbol_key(key)
+            valid = _validate(sym ? "symbol" : "string", key_restriction, key, valid, aliases, path, allow_aliases)
 
             return valid if valid.exception
 
-            sub_schema = properties.delete(key.value) {
-              if schema["additionalProperties"]
-                schema["additionalProperties"]
-              else
+            sub_schema = properties.delete(sym || key.value) {
+              if !schema["additionalProperties"]
                 return make_error UnexpectedProperty, "unknown property #{key.value.dump}", path + [key.value]
+              elsif sym && !Validator.symbol_keys?(schema["propertyNames"])
+                return make_error UnexpectedValue, "expected string, got symbol", path
+              else
+                schema["additionalProperties"]
               end
             }
 
@@ -308,14 +330,16 @@ module YAMLSchema
           if schema["required"]
             missing_fields = properties.keys & schema["required"]
             unless missing_fields.empty?
-              return make_error MissingRequiredField, "missing fields #{missing_fields.map(&:dump).join(" ")}", path
+              return make_error MissingRequiredField, "missing fields #{missing_fields.map { |f| Validator.name_dump(f) }.join(" ")}", path
             end
           end
         else
           if schema["items"]
             sub_schema = schema["items"]
+            symbol_keys = Validator.symbol_keys?(schema["propertyNames"])
             node.children.each_slice(2) do |key, val|
-              valid = _validate("string", {}, key, valid, aliases, path, allow_aliases)
+              key_type = symbol_keys && symbol_key(key) ? "symbol" : "string"
+              valid = _validate(key_type, {}, key, valid, aliases, path, allow_aliases)
               return valid if valid.exception
               valid = _validate(sub_schema["type"], sub_schema, val, valid, aliases, path + [key.value], allow_aliases)
               return valid if valid.exception

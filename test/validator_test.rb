@@ -881,5 +881,106 @@ bar: *1
         end
       end
     end
+
+    class SymbolKeyTest < Minitest::Test
+      PERSON = {
+        "type" => "object",
+        "properties" => {
+          name: { "type" => "string" },
+          "label" => { "type" => "string" },
+          :"two words" => { "type" => "integer" },
+        },
+        "required" => [:name],
+      }.freeze
+
+      def node yaml
+        Psych.parse(yaml).children.first
+      end
+
+      def test_symbol_properties_match_symbol_keys
+        yaml = Psych.dump({ name: "bob", "label" => "x", :"two words" => 1 })
+        assert Validator.validate(PERSON, node(yaml))
+      end
+
+      def test_symbol_property_validates_its_value
+        err = assert_raises(UnexpectedValue) { Validator.validate(PERSON, node(":name: 1")) }
+        assert_equal "expected string, got integer path: /:name", err.message
+      end
+
+      def test_symbol_property_does_not_match_string_key
+        err = assert_raises(UnexpectedProperty) { Validator.validate(PERSON, node("name: bob")) }
+        assert_equal "unknown property \"name\" path: /name", err.message
+      end
+
+      def test_string_property_does_not_match_symbol_key
+        err = assert_raises(UnexpectedProperty) { Validator.validate(PERSON, node(":name: bob\n:label: x")) }
+        assert_equal "unknown property \":label\" path: /:label", err.message
+      end
+
+      def test_quoted_symbol_looking_key_is_a_string
+        err = assert_raises(UnexpectedProperty) { Validator.validate(PERSON, node("':name': bob")) }
+        assert_equal "unknown property \":name\" path: /:name", err.message
+      end
+
+      def test_quoted_symbol_key
+        assert Validator.validate(PERSON, node(":name: bob\n:\"two words\": 1"))
+      end
+
+      def test_missing_required_symbol_property
+        err = assert_raises(MissingRequiredField) { Validator.validate(PERSON, node("label: x")) }
+        assert_equal "missing fields :name path: /", err.message
+      end
+
+      def test_additional_symbol_keys_need_property_names_type
+        schema = {
+          "type" => "object",
+          "properties" => { id: { "type" => "integer" } },
+          "additionalProperties" => { "type" => "string" },
+        }
+        err = assert_raises(UnexpectedValue) { Validator.validate(schema, node(":id: 1\n:other: x")) }
+        assert_equal "expected string, got symbol path: /", err.message
+
+        schema = schema.merge("propertyNames" => { "type" => ["string", "symbol"] })
+        assert Validator.validate(schema, node(":id: 1\n:other: x\nplain: y"))
+      end
+
+      def test_property_names_pattern_applies_to_symbol_keys
+        schema = {
+          "type" => "object",
+          "properties" => { id: { "type" => "integer" } },
+          "additionalProperties" => { "type" => "string" },
+          "propertyNames" => { "type" => "symbol", "pattern" => /\A:[a-z]+\z/ },
+        }
+        assert Validator.validate(schema, node(":id: 1\n:other: x"))
+        assert_raises(InvalidPattern) { Validator.validate(schema, node(":id: 1\n:Other: x")) }
+      end
+
+      def test_items_object_with_symbol_keys
+        schema = { "type" => "object", "items" => { "type" => "integer" } }
+        err = assert_raises(UnexpectedValue) { Validator.validate(schema, node(Psych.dump({ a: 1 }))) }
+        assert_equal "expected string, got symbol path: /", err.message
+
+        schema = schema.merge("propertyNames" => { "type" => "symbol" })
+        assert Validator.validate(schema, node(Psych.dump({ a: 1, b: 2 })))
+      end
+
+      def test_property_names_type_must_be_string_or_symbol
+        schema = { "type" => "object", "items" => { "type" => "integer" }, "propertyNames" => { "type" => "integer" } }
+        err = assert_raises(InvalidSchema) { Validator.validate(schema, node("a: 1")) }
+        assert_equal "propertyNames type must be \"string\" or \"symbol\"", err.message
+      end
+
+      def test_property_names_must_be_strings_or_symbols
+        schema = { "type" => "object", "properties" => { 1 => { "type" => "integer" } } }
+        err = assert_raises(InvalidSchema) { Validator::INSTANCE.validate_schema!(schema) }
+        assert_equal "property name must be a String or Symbol", err.message
+      end
+
+      def test_required_entries_must_be_strings_or_symbols
+        schema = { "type" => "object", "properties" => { name: { "type" => "string" } }, "required" => [1] }
+        err = assert_raises(InvalidSchema) { Validator::INSTANCE.validate_schema!(schema) }
+        assert_equal "\"required\" entries must be Strings or Symbols", err.message
+      end
+    end
   end
 end

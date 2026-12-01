@@ -57,6 +57,27 @@ module YAMLSchema
           },
         },
       },
+      {
+        "type" => "object",
+        "properties" => {
+          name: { "type" => "string" },
+          "label" => { "type" => "string" },
+          :"two words" => { "type" => "integer" },
+        },
+        "required" => [:name],
+      },
+      {
+        "type" => "object",
+        "properties" => { id: { "type" => "integer" } },
+        "additionalProperties" => { "type" => "string" },
+        "propertyNames" => { "type" => ["string", "symbol"], "pattern" => /\A:?[a-z]+\z/ },
+      },
+      {
+        "type" => "object",
+        "properties" => { id: { "type" => "integer" } },
+        "additionalProperties" => { "type" => "string" },
+      },
+      { "type" => "object", "items" => { "type" => "integer" }, "propertyNames" => { "type" => "symbol" } },
     ]
 
     DOCUMENTS = [
@@ -71,6 +92,9 @@ module YAMLSchema
       "users:\n- name: a\n  meta:\n    x: 1\n    y: z\n- name: b", "users:\n- meta: {}",
       "users:\n- name: a\n  meta:\n    x: [1]",
       "a: &x 1\nb: *x", "x: &x\n- 1\ny: *x",
+      ":name: bob", ":name: bob\nlabel: x", "label: x", "name: bob\n:label: x", "':name': bob",
+      ":name: bob\n:\"two words\": 1", ":name: bob\n:name: again", ":name: 1", ":id: 1\n:other: x",
+      ":id: 1\nother: x", ":id: 1\n:Other: x", ":a: 1\n:b: 2", "!ruby/symbol a: 1",
     ]
 
     def outcome
